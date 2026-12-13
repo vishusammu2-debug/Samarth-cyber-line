@@ -1,0 +1,205 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidStringList(val, maxItems) {
+      return val is list &&
+             val.size() <= maxItems &&
+             (val.size() == 0 || val[0] is string);
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.displayName is string && data.displayName.size() <= 60 &&
+             data.email is string && data.email.size() <= 120 &&
+             data.phone is string && data.phone.size() <= 25 &&
+             data.avatarId is string && data.avatarId.size() >= 1 && data.avatarId.size() <= 40 &&
+             (!('photoUri' in data) || (data.photoUri is string && data.photoUri.size() <= 300)) &&
+             data.language in ['English', 'Hindi', 'Hinglish'] &&
+             data.offlineModeEnabled is bool &&
+             data.xpPoints is int && data.xpPoints >= 0 && data.xpPoints <= 1000000 &&
+             data.learningLevel in ['Beginner', 'Defender', 'Analyst', 'Cyber Expert'] &&
+             isValidStringList(data.completedLessonIds, 50) &&
+             isValidStringList(data.watchedVideoIds, 50) &&
+             isValidStringList(data.completedLabIds, 50) &&
+             isValidStringList(data.completedChallengeIds, 50) &&
+             data.totalQuizzesTaken is int && data.totalQuizzesTaken >= 0 && data.totalQuizzesTaken <= 10000 &&
+             data.averageQuizScore is int && data.averageQuizScore >= 0 && data.averageQuizScore <= 100;
+    }
+
+    function isValidQuizAttempt(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.topicId is string && data.topicId.size() >= 1 && data.topicId.size() <= 80 &&
+             data.topicTitle is string && data.topicTitle.size() >= 1 && data.topicTitle.size() <= 120 &&
+             data.scorePercent is int && data.scorePercent >= 0 && data.scorePercent <= 100 &&
+             data.correctCount is int && data.correctCount >= 0 && data.correctCount <= 50 &&
+             data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 50 &&
+             data.aiGenerated is bool;
+    }
+
+    function isValidCertificate(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.trackId is string && data.trackId.size() >= 1 && data.trackId.size() <= 80 &&
+             data.trackTitle is string && data.trackTitle.size() >= 1 && data.trackTitle.size() <= 120 &&
+             data.recipientName is string && data.recipientName.size() >= 1 && data.recipientName.size() <= 60 &&
+             data.scorePercent is int && data.scorePercent >= 0 && data.scorePercent <= 100 &&
+             data.credentialCode is string && data.credentialCode.size() >= 1 && data.credentialCode.size() <= 40;
+    }
+
+    function isValidChatMessage(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.role in ['user', 'model'] &&
+             data.tutorId is string && data.tutorId.size() >= 1 && data.tutorId.size() <= 40 &&
+             data.content is string && data.content.size() >= 1 && data.content.size() <= 8000;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'displayName', 'email', 'phone', 'avatarId',
+                         'language', 'offlineModeEnabled', 'xpPoints', 'learningLevel',
+                         'completedLessonIds', 'watchedVideoIds', 'completedLabIds',
+                         'completedChallengeIds', 'totalQuizzesTaken', 'averageQuizScore',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'email', 'phone', 'avatarId', 'photoUri',
+                         'language', 'offlineModeEnabled', 'xpPoints', 'learningLevel',
+                         'completedLessonIds', 'watchedVideoIds', 'completedLabIds',
+                         'completedChallengeIds', 'totalQuizzesTaken', 'averageQuizScore',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       (
+                         // Action: Edit profile identity & settings
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'displayName', 'phone', 'avatarId', 'photoUri',
+                           'language', 'offlineModeEnabled', 'updatedAt'
+                         ]) ||
+                         // Action: Record learning progress
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'xpPoints', 'learningLevel', 'completedLessonIds',
+                           'watchedVideoIds', 'completedLabIds', 'completedChallengeIds',
+                           'totalQuizzesTaken', 'averageQuizScore', 'updatedAt'
+                         ])
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /quizAttempts/{attemptId} {
+        allow get: if isOwner(userId) && isValidId(attemptId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(attemptId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'topicId', 'topicTitle', 'scorePercent',
+                           'correctCount', 'totalQuestions', 'aiGenerated', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'topicId', 'topicTitle', 'scorePercent',
+                           'correctCount', 'totalQuestions', 'aiGenerated', 'createdAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         isValidQuizAttempt(incoming());
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(attemptId);
+      }
+
+      match /certificates/{certificateId} {
+        allow get: if isOwner(userId) && isValidId(certificateId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(certificateId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'trackId', 'trackTitle', 'recipientName',
+                           'scorePercent', 'credentialCode', 'issuedAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'trackId', 'trackTitle', 'recipientName',
+                           'scorePercent', 'credentialCode', 'issuedAt', 'updatedAt'
+                         ]) &&
+                         incoming().issuedAt is timestamp && incoming().issuedAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidCertificate(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(certificateId) &&
+                         isValidCertificate(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().trackId == existing().trackId &&
+                         incoming().credentialCode == existing().credentialCode &&
+                         incoming().issuedAt == existing().issuedAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'recipientName', 'scorePercent', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(certificateId);
+      }
+
+      match /chatMessages/{messageId} {
+        allow get: if isOwner(userId) && isValidId(messageId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(messageId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'role', 'tutorId', 'content', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'role', 'tutorId', 'content', 'createdAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         isValidChatMessage(incoming());
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(messageId);
+      }
+    }
+  }
+}

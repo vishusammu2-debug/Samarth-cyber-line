@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">SAMARTH</string>
+    <string name="brand_made_in_india">MADE IN INDIA \uD83C\uDDEE\uD83C\uDDF3</string>
+    <string name="brand_tagline">LEARN. DEFEND. PROTECT.</string>
+    <string name="brand_subtitle">AI-POWERED CYBERSECURITY EDUCATION</string>
+    <string name="greeting_welcome_back">Welcome Back,</string>
+    <string name="greeting_fallback_student">Welcome, Student!</string>
+    <string name="fallback_student_name">Student</string>
+    <string name="sign_in_google">Sign in with Google</string>
+</resources>
